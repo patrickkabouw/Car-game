@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Grand Prix Pro - Fixed & Ultimate</title>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: 'Segoe UI', sans-serif; display: flex; flex-direction: center; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
+        canvas { background: #228B22; border: 5px solid #333; box-shadow: 0 0 50px rgba(0,255,0,0.3); }
+        #ui { position: absolute; top: 10px; width: 100%; text-align: center; font-size: 22px; font-weight: bold; color: #0ff; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+<div id="ui">LAP: <span id="lap">1</span>/3 | FUEL: <span id="fuel">100</span>% | LEVEL: <span id="lvl">1</span></div>
+<canvas id="gameCanvas" width="900" height="700"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- VARIABLEN ---
+let player = { x: 100, y: 350, angle: -Math.PI/2, speed: 0, lap: 1, fuel: 100, checkpoint: false };
+let enemies = [];
+let keys = {};
+let currentLevel = 1;
+let boomEffects = [];
+let audioStarted = false;
+let audioCtx, osc, gain;
+
+// Die Strecke (geschrumpft, damit sie 100% im Bild bleibt)
+const track = [
+    {x: 150, y: 350}, {x: 150, y: 150}, {x: 300, y: 100}, {x: 500, y: 150}, 
+    {x: 600, y: 300}, {x: 750, y: 200}, {x: 800, y: 400}, {x: 650, y: 550}, 
+    {x: 750, y: 620}, {x: 450, y: 630}, {x: 250, y: 550}, {x: 150, y: 600}
+];
+
+// --- AUDIO (MUSIK) ---
+function startEngineSound() {
+    if (audioStarted) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    osc = audioCtx.createOscillator();
+    gain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(40, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.02, audioCtx.currentTime);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    audioStarted = true;
+}
+
+function updateEngineSound() {
+    if (audioStarted) {
+        osc.frequency.setTargetAtTime(40 + Math.abs(player.speed) * 15, audioCtx.currentTime, 0.1);
+    }
+}
+
+// --- LOGIK ---
+function setupLevel(lvl) {
+    player.x = 150; player.y = 350; player.speed = 0; player.fuel = 100;
+    enemies = [];
+    const colors = ["#E31837", "#005EB8", "#FFD700", "#FF6600", "#FF00FF"];
+    for(let i=0; i < lvl + 3; i++) {
+        enemies.push({
+            posIdx: Math.random() * track.length,
+            speed: 0.005 + (lvl * 0.001),
+            color: colors[i % colors.length],
+            x: 0, y: 0, angle: 0
+        });
+    }
+}
+
+window.onkeydown = e => { 
+    keys[e.code] = true; 
+    if(e.code === "ArrowUp") startEngineSound();
+    if(e.code.includes("Arrow")) e.preventDefault(); 
+};
+window.onkeyup = e => keys[e.code] = false;
+
+function update() {
+    // Tankstelle (Box bei x:40, y:200)
+    if (player.x > 30 && player.x < 100 && player.y > 200 && player.y < 300) {
+        player.fuel = Math.min(100, player.fuel + 1);
+        player.speed *= 0.95; 
+    }
+    if (player.speed > 0.5) player.fuel -= 0.05;
+    document.getElementById("fuel").innerText = Math.floor(player.fuel);
+
+    // Steuerung
+    if (player.fuel > 0) {
+        if (keys["ArrowUp"]) player.speed += 0.2;
+        if (keys["ArrowDown"]) player.speed -= 0.2;
+    }
+    player.speed *= 0.96;
+    if (Math.abs(player.speed) > 0.1) {
+        if (keys["ArrowLeft"]) player.angle -= 0.06;
+        if (keys["ArrowRight"]) player.angle += 0.06;
+    }
+    
+    player.x += Math.cos(player.angle) * player.speed;
+    player.y += Math.sin(player.angle) * player.speed;
+
+    // --- SCREEN BORDER PROTECTION ---
+    player.x = Math.max(30, Math.min(870, player.x));
+    player.y = Math.max(30, Math.min(670, player.y));
+
+    // Gegner & Kollision
+    enemies.forEach(en => {
+        let oldX = en.x, oldY = en.y;
+        en.posIdx = (en.posIdx + en.speed) % track.length;
+        let idx = Math.floor(en.posIdx);
+        let nextIdx = (idx + 1) % track.length;
+        let t = en.posIdx - idx;
+        en.x = track[idx].x + (track[nextIdx].x - track[idx].x) * t;
+        en.y = track[idx].y + (track[nextIdx].y - track[idx].y) * t;
+        en.angle = Math.atan2(en.y - oldY, en.x - oldX);
+
+        if (Math.hypot(player.x - en.x, player.y - en.y) < 25) {
+            player.speed *= -0.7;
+            boomEffects.push({x: player.x, y: player.y, t: 20});
+        }
+    });
+
+    updateEngineSound();
+    boomEffects.forEach((b, i) => { b.t--; if(b.t <= 0) boomEffects.splice(i,1); });
+
+    // Runde
+    if (player.y > 600) player.checkpoint = true;
+    if (player.checkpoint && player.y > 340 && player.y < 360 && player.x < 200) {
+        player.lap++; player.checkpoint = false;
+        document.getElementById("lap").innerText = player.lap;
+        if(player.lap > 3) { currentLevel++; setupLevel(currentLevel); document.getElementById("lvl").innerText = currentLevel; }
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, 900, 700);
+    
+    // Landschaft
+    ctx.fillStyle = "#2b65ec"; ctx.fillRect(430, 0, 40, 700); // Fluss
+    ctx.fillStyle = "#ffd700"; ctx.fillRect(40, 200, 50, 100); // Tankstelle
+    ctx.fillStyle = "#000"; ctx.font = "bold 12px Arial"; ctx.fillText("GAS", 50, 255);
+
+    // Track zeichnen
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    // Randstreifen
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 110; ctx.beginPath();
+    ctx.moveTo(track[0].x, track[0].y); track.forEach(p => ctx.lineTo(p.x, p.y));
+    ctx.closePath(); ctx.stroke();
+    // Asphalt
+    ctx.strokeStyle = "#333"; ctx.lineWidth = 90; ctx.stroke();
+    // MARKIERUNGEN (Die gelbe Mittellinie)
+    ctx.strokeStyle = "#fbff00"; ctx.lineWidth = 2; ctx.setLineDash([20, 20]); ctx.stroke(); ctx.setLineDash([]);
+
+    // Autos
+    enemies.forEach(en => drawCar(en.x, en.y, en.angle, en.color));
+    drawCar(player.x, player.y, player.angle, "#0f0");
+
+    // BOOMS
+    boomEffects.forEach(b => {
+        ctx.fillStyle = "yellow"; ctx.beginPath(); ctx.arc(b.x, b.y, 20, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "red"; ctx.font = "bold 20px Arial"; ctx.fillText("BOOM!", b.x-30, b.y+5);
+    });
+
+    requestAnimationFrame(draw);
+}
+
+function drawCar(x, y, angle, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+    ctx.fillStyle = color; ctx.fillRect(-18, -10, 36, 20); // Body
+    ctx.fillStyle = "#000"; ctx.fillRect(8, -8, 6, 16); // Windshield
+    ctx.fillStyle = "#222"; ctx.fillRect(-22, -10, 6, 20); // Spoiler
+    ctx.restore();
+}
+
+setupLevel(1);
+setInterval(update, 1000/60);
+draw();
+</script>
+</body>
+</html>
